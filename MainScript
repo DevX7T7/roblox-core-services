@@ -1,0 +1,110 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local Modules = ServerScriptService:WaitForChild("Modules")
+
+local PlayerDataService = require(Modules:WaitForChild("PlayerDataService"))
+local DeveloperProductService = require(Modules:WaitForChild("DeveloperProductService"))
+local PassiveIncomeService = require(Modules:WaitForChild("PassiveIncomeService"))
+local EffectsService = require(Modules:WaitForChild("EffectsService"))
+
+local AUTO_SAVE_INTERVAL = 60
+local removingPlayers: {[Player]: boolean} = {}
+local serverClosing = false
+
+DeveloperProductService.Initialize()
+
+PassiveIncomeService.Initialize({
+	PlayerDataService = PlayerDataService,
+	EffectsService = EffectsService,
+})
+
+PlayerDataService.SetSnapshotProvider(function(player, data)
+	
+end)
+
+DeveloperProductService.Start()
+
+local function onPlayerAdded(player: Player)
+	if PlayerDataService.IsLoaded(player) or PlayerDataService.IsLoading(player) then
+		return
+	end
+
+	local data, loadError = PlayerDataService.LoadPlayer(player)
+	if not data then
+		if loadError ~= "AlreadyLoading" and player.Parent == Players then
+			warn("[MainInit] Failed to load data for UserId:", player.UserId, "Error:", loadError)
+		end
+		return
+	end
+
+	if player.Parent ~= Players then
+		PlayerDataService.RemovePlayer(player)
+		return
+	end
+end
+
+local function onPlayerRemoving(player: Player)
+	if removingPlayers[player] then
+		local deadline = os.clock() + 25
+		while removingPlayers[player] and os.clock() < deadline do
+			task.wait()
+		end
+		return
+	end
+
+	removingPlayers[player] = true
+
+	PlayerDataService.WaitForStoreIdle(player, 10)
+	PlayerDataService.SavePlayer(player)
+	
+	PassiveIncomeService.RemovePlayer(player)
+	PlayerDataService.RemovePlayer(player)
+	
+	removingPlayers[player] = nil
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayerAdded, player)
+end
+
+task.spawn(function()
+	while not serverClosing do
+		task.wait(AUTO_SAVE_INTERVAL)
+
+		if serverClosing then
+			break
+		end
+
+		for _, player in ipairs(Players:GetPlayers()) do
+			if PlayerDataService.IsLoaded(player) and not removingPlayers[player] then
+				task.spawn(function()
+					PlayerDataService.SavePlayer(player)
+				end)
+			end
+		end
+	end
+end)
+
+game:BindToClose(function()
+	serverClosing = true
+	local remaining = 0
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		remaining += 1
+
+		task.spawn(function()
+			onPlayerRemoving(player)
+			remaining -= 1
+		end)
+	end
+
+	local deadline = os.clock() + 28
+	while remaining > 0 and os.clock() < deadline do
+		task.wait()
+	end
+end)
