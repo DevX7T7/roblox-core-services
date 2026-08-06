@@ -1,0 +1,161 @@
+local Players = game:GetService("Players")
+
+local PassiveIncomeService = {}
+
+local CLAIM_COOLDOWN = 0.75
+local INCOME_TICK = 1
+
+type PlateData = {
+	Base: Model,
+	Button: Instance,
+	TextLabel: TextLabel?,
+	CurrentGenerator: Instance?,
+	Income: number,
+	StoredMoney: number,
+	LastIncomeUpdate: number?,
+	LastDisplayedMoneyText: string?,
+	OwnerUserId: number?,
+	Unlocked: boolean,
+}
+
+local PlayerDataService: any = nil
+local EffectsService: any = nil
+
+local activePlates: {[PlateData]: boolean} = {}
+local incomeLoopStarted = false
+local lastClaimAt: {[number]: number} = {}
+
+local function formatMoney(amount: number): string
+	if amount >= 1e6 then
+		return string.format("%.2fM", amount / 1e6)
+	elseif amount >= 1e3 then
+		return string.format("%.1fK", amount / 1e3)
+	end
+	return tostring(math.floor(amount))
+end
+
+local function startIncomeLoop()
+	if incomeLoopStarted then
+		return
+	end
+
+	incomeLoopStarted = true
+
+	task.spawn(function()
+		while true do
+			task.wait(INCOME_TICK)
+			local now = os.clock()
+
+			for plateData in pairs(activePlates) do
+				if plateData.CurrentGenerator then
+					PassiveIncomeService.Accrue(plateData, now)
+				else
+					activePlates[plateData] = nil
+					plateData.LastIncomeUpdate = nil
+				end
+			end
+		end
+	end)
+end
+
+function PassiveIncomeService.UpdateButtonText(plateData: PlateData)
+	if not plateData.TextLabel then
+		return
+	end
+
+	local text = "$" .. formatMoney(plateData.StoredMoney or 0)
+	if plateData.LastDisplayedMoneyText ~= text then
+		plateData.LastDisplayedMoneyText = text
+		plateData.TextLabel.Text = text
+	end
+end
+
+function PassiveIncomeService.Accrue(plateData: PlateData, currentTime: number?): number
+	if not plateData.CurrentGenerator then
+		return 0
+	end
+
+	local now = currentTime or os.clock()
+	local lastUpdate = plateData.LastIncomeUpdate or now
+	local elapsedSeconds = math.max(0, math.floor(now - lastUpdate))
+
+	if elapsedSeconds <= 0 then
+		return 0
+	end
+
+	local incomePerSecond = math.max(0, math.floor(plateData.Income or 0))
+	local earned = incomePerSecond * elapsedSeconds
+
+	plateData.LastIncomeUpdate = lastUpdate + elapsedSeconds
+	plateData.StoredMoney = math.max(0, math.floor(plateData.StoredMoney or 0)) + earned
+	PassiveIncomeService.UpdateButtonText(plateData)
+
+	return earned
+end
+
+function PassiveIncomeService.StartLoop(plateData: PlateData)
+	plateData.LastIncomeUpdate = os.clock()
+	activePlates[plateData] = true
+end
+
+function PassiveIncomeService.Claim(player: Player, plateData: PlateData): boolean
+	if not plateData.CurrentGenerator or not plateData.Unlocked then
+		return false
+	end
+
+	if plateData.OwnerUserId ~= player.UserId then
+		return false
+	end
+
+	PassiveIncomeService.Accrue(plateData)
+
+	local moneyToGive = math.max(0, math.floor(plateData.StoredMoney or 0))
+	if moneyToGive <= 0 then
+		return false
+	end
+
+	plateData.StoredMoney = 0
+	plateData.LastIncomeUpdate = os.clock()
+	
+	PlayerDataService.AddMoney(player, moneyToGive)
+	PassiveIncomeService.UpdateButtonText(plateData)
+	
+	if EffectsService then
+		EffectsService.PlayClaimEffects(player, plateData.Button)
+	end
+
+	return true
+end
+
+function PassiveIncomeService.ConnectClaimButton(buttonTouchPart: BasePart, plateData: PlateData)
+	buttonTouchPart.Touched:Connect(function(hit)
+		local character = hit:FindFirstAncestorOfClass("Model")
+		local player = character and Players:GetPlayerFromCharacter(character)
+
+		if not player then
+			return
+		end
+
+		local now = os.clock()
+		if now - (lastClaimAt[player.UserId] or 0) < CLAIM_COOLDOWN then
+			return
+		end
+
+		lastClaimAt[player.UserId] = now
+		PassiveIncomeService.Claim(player, plateData)
+	end)
+end
+
+function PassiveIncomeService.RemovePlayer(player: Player)
+	lastClaimAt[player.UserId] = nil
+end
+
+function PassiveIncomeService.Initialize(dependencies: {[string]: any})
+	PlayerDataService = dependencies.PlayerDataService
+	EffectsService = dependencies.EffectsService
+
+	assert(PlayerDataService, "PlayerDataService dependency is required")
+	startIncomeLoop()
+end
+
+return PassiveIncomeService
