@@ -1,0 +1,33 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local EffectsService = {}
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local BaseEffectsRemote = Remotes:WaitForChild("BaseEffects") :: RemoteEvent
+
+local function isLiveInstance(instance: any): boolean
+	return typeof(instance) == "Instance" and instance:IsDescendantOf(game)
+end
+
+function EffectsService.PlayClaimEffects(player: Player, button: Instance)
+	if not player.Parent or not isLiveInstance(button) then
+		return
+	end
+	BaseEffectsRemote:FireClient(player, "Claim", button)
+end
+
+function EffectsService.PlayUpgradeEffects(targetInstance: Instance)
+	if not isLiveInstance(targetInstance) then
+		return
+	end
+	BaseEffectsRemote:FireAllClients("Upgrade", targetInstance)
+end
+
+function EffectsService.PlayPlacementEffects(targetInstance: Instance, targetCFrame: CFrame?)
+	if not isLiveInstance(targetInstance) then
+		return
+	end
+	BaseEffectsRemote:FireAllClients("Placed", targetInstance, targetCFrame)
+end
+
+return EffectsService
