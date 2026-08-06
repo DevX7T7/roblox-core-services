@@ -1,0 +1,59 @@
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+
+local DeveloperProductService = {}
+
+export type ReceiptHandler = (receiptInfo: {[string]: any}) -> Enum.ProductPurchaseDecision
+
+local receiptHandlers: {[number]: ReceiptHandler} = {}
+local initialized = false
+local started = false
+
+local function processReceipt(receiptInfo: {[string]: any}): Enum.ProductPurchaseDecision
+	local productId = tonumber(receiptInfo.ProductId)
+	local handler = productId and receiptHandlers[productId]
+
+	if not handler then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	local success, decision = pcall(handler, receiptInfo)
+	if not success then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	if decision ~= Enum.ProductPurchaseDecision.PurchaseGranted then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	return decision
+end
+
+function DeveloperProductService.RegisterReceiptHandler(productId: number, handler: ReceiptHandler)
+	assert(initialized, "DeveloperProductService must be initialized before registering handlers")
+	assert(not started, "Cannot register handlers after MarketplaceService listener has started")
+	assert(productId > 0, "ProductId must be positive")
+	assert(typeof(handler) == "function", "Handler must be a function")
+	assert(not receiptHandlers[productId], "Handler already registered for ProductId: " .. productId)
+
+	receiptHandlers[productId] = handler
+end
+
+function DeveloperProductService.Initialize()
+	if initialized then
+		return
+	end
+	initialized = true
+end
+
+function DeveloperProductService.Start()
+	if started then
+		return
+	end
+
+	assert(initialized, "DeveloperProductService must be initialized before starting")
+	started = true
+	MarketplaceService.ProcessReceipt = processReceipt
+end
+
+return DeveloperProductService
